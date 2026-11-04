@@ -1,0 +1,51 @@
+appweb5250 - the web5250 terminal as a desktop app
+==================================================
+
+Start it and a browser tab opens with the terminal. Type any host and
+port in the connect box. The app serves only this computer (127.0.0.1)
+and quits about 30 seconds after you close the last terminal tab.
+
+  ./appweb5250
+  ./appweb5250 -host pub400.com -port 23 -model 27x132
+  ./appweb5250 -host as400.example.com -port 992 -host-tls
+
+It listens on 127.0.0.1:52500. The connection history and settings in
+the page are kept by the browser for that address, so keep the port
+fixed. If 52500 is busy (for example a second copy is running), a
+random port is used and the history is not available for that run.
+
+The URL it opens carries a secret for this run (?t=...). Only a browser
+that opened that URL can use the terminal; other web pages cannot.
+
+Options:
+  -listen 127.0.0.1:PORT  other loopback port (non-loopback is refused)
+  -host H -port P         prefill the connect box
+  -model 24x80|27x132     preselect the screen size
+  -host-tls               connect to the AS/400 over TLS (port 992)
+  -device NAME            TN5250E device name (empty = host assigns)
+  -kbdtype ID             NEW-ENVIRON KBDTYPE (default USB; AGB German)
+  -idle-exit 30s          wait after the last tab closes (0 = never quit)
+  -no-browser             do not open a browser, just print the URL
+  -version                print the version and exit
+
+macOS
+  ./appweb5250-<version>-darwin-arm64     (Apple silicon)
+  ./appweb5250-<version>-darwin-amd64     (Intel)
+  A downloaded file is quarantined by Gatekeeper. Remove that once:
+    xattr -d com.apple.quarantine appweb5250-<version>-darwin-arm64
+    chmod +x appweb5250-<version>-darwin-arm64
+
+Linux
+  chmod +x appweb5250-<version>-linux-amd64
+  ./appweb5250-<version>-linux-amd64
+  The browser is opened with xdg-open. Without a desktop (no DISPLAY or
+  WAYLAND_DISPLAY), the URL is printed instead. On a remote box, forward
+  the port and open the printed URL on your own computer:
+    ssh -L 52500:127.0.0.1:52500 user@remote-box
+    ./appweb5250-<version>-linux-amd64 -no-browser
+
+Windows
+  Double-click appweb5250-<version>-windows-amd64.exe, or run it from a
+  command prompt. A console window shows the URL and any errors; closing
+  that window quits the app. SmartScreen may ask once: More info, Run
+  anyway.

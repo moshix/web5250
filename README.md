@@ -10,6 +10,23 @@ Now connect your browser to localhost:9000, or whatever IP you have this running
 
 That's it. 
 
+## Desktop app (appweb5250)
+
+For personal use on your own computer, run `appweb5250` instead. It opens a
+browser tab with the terminal by itself, serves only this computer
+(127.0.0.1:52500), lets you connect to any host from the connect box, and
+quits about 30 seconds after you close the last terminal tab:
+
+    ./appweb5250
+    ./appweb5250 -host pub400.com -port 23 -model 27x132
+
+The URL it opens carries a per-run secret, so other web pages cannot use the
+terminal. Options: `-listen 127.0.0.1:PORT`, `-host`, `-port`,
+`-model 24x80|27x132`, `-host-tls`, `-device`, `-kbdtype`, `-idle-exit 30s`
+(`0` = never quit), `-no-browser` (just print the URL; handy over
+`ssh -L 52500:127.0.0.1:52500`). See `cmd/appweb5250/how_to_start.txt` for
+per-OS notes (Gatekeeper, SmartScreen, headless Linux).
+
 ## Command-line switches
 
 | Switch | Default | Description |
