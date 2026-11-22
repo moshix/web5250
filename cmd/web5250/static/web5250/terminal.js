@@ -168,7 +168,8 @@ const ALL_FUNCTIONS = [
     "PF13","PF14","PF15","PF16","PF17","PF18","PF19","PF20","PF21","PF22","PF23","PF24",
     "Help", "RollUp", "RollDown", "Print", "SysReq", "TestReq", "Attn",
     "Clear", "FieldExit", "FieldPlus", "FieldMinus", "Dup",
-    "Reset", "EraseEOF", "Home", "FieldHome", "Insert"
+    "Reset", "EraseEOF", "Home", "FieldHome", "Insert",
+    "End", "NextWord", "PrevWord", "NextField", "PrevField"
 ];
 
 // Plain-language descriptions shown under each function name in the key-mapping
@@ -193,7 +194,12 @@ const FUNCTION_DESCRIPTIONS = {
     "EraseEOF":   "Erase to end of field",
     "Home":       "Home — first input field on the screen",
     "FieldHome":  "Field Home — start of the current field",
-    "Insert":     "Toggle Insert mode"
+    "Insert":     "Toggle Insert mode",
+    "End":        "End — just past the last character in the field",
+    "NextWord":   "Next Word — next non-blank character",
+    "PrevWord":   "Previous Word — start of the previous word",
+    "NextField":  "Next Field — next text or input field",
+    "PrevField":  "Previous Field — previous text or input field"
 };
 
 // Local actions (cursor/navigation/keyboard control, not sent to host as an AID).
@@ -202,7 +208,8 @@ const FUNCTION_DESCRIPTIONS = {
 // keyboard or round-trip to the server — matching tn5250's local kf_* handlers.
 const LOCAL_ACTIONS = new Set(["NewLine", "Reset", "EraseEOF", "Home", "Insert",
                                "FieldExit", "FieldPlus", "FieldMinus", "Dup",
-                               "FieldHome"]);
+                               "FieldHome", "End", "NextWord", "PrevWord",
+                               "NextField", "PrevField"]);
 
 // AID functions (keys that send an AID + field data to the host).
 // The Go server maps each name to its 5250 AID byte:
@@ -740,6 +747,139 @@ function fieldHome() {
     moveCursorDOM(oldCursor, cursorAddr);
 }
 
+// ── End / word / field cursor movement (display.c kf_end, kf_nextword,
+// kf_prevword, kf_nextfld, kf_prevfld) ───────────────────────────────
+
+// cursorKeyAllowed applies the gates tn5250 puts in front of these keys:
+// do_key is not reached while the keyboard is locked or in the PREHELP
+// (operator-error) state, and in the FER state every key not on the FER
+// list is denied (display.c:1336-1373). The FER indicator stays set.
+function cursorKeyAllowed() {
+    if (kbdLocked || kbdInhibit) return false;
+    if (ferActive) { setFER(); return false; }
+    return true;
+}
+
+// isBlankAddr mirrors tn5250's "data <= 0x40" test on the EBCDIC buffer:
+// NUL, control/attribute bytes (0x01-0x3F) and the blank (0x40) all count as
+// blank. The browser holds local characters: NUL is "", attribute cells
+// arrive as " ", and control bytes (e.g. the DUP sentinel U+001C) are < 0x20.
+function isBlankAddr(addr) {
+    const c = cells[addr] && cells[addr].c;
+    return !c || c === " " || c.charCodeAt(0) < 0x20;
+}
+
+// isFieldStartAddr: is addr the first data cell of some field (input or
+// output)? tn5250_display_current_field + start_row/col == cursor.
+function isFieldStartAddr(addr) {
+    const f = getFieldAtAddr(addr);
+    return !!f && (f.addr % (rows * cols)) === addr;
+}
+
+// endKey ports tn5250_display_kf_end (display.c:2136). In a non-bypass field:
+// if the last cell is NUL, place the cursor just past the last non-NUL cell;
+// if the field is full, place it on the last cell. Elsewhere it is an
+// operator error. Note the tn5250 quirk, kept for fidelity: in an entirely
+// NUL field the backward scan stops at index 0, so the cursor lands on the
+// SECOND cell (start + 1), not the first.
+function endKey() {
+    if (!cursorKeyAllowed()) return;
+    const f = getFieldAtAddr(cursorAddr);
+    if (!f || f.prot) {
+        oiaOperatorError("X Protected");
+        return;
+    }
+    const size = rows * cols;
+    const start = f.addr % size;
+    let i = f.len - 1;
+    let target;
+    if (!cells[(start + i) % size].c) {
+        // Walk back over trailing NULs (stopping at index 0, like the C).
+        while (i > 0 && !cells[(start + i) % size].c) i--;
+        target = (start + i + 1) % size;
+    } else {
+        target = (start + f.len - 1) % size;
+    }
+    const oldCursor = cursorAddr;
+    cursorAddr = target;
+    moveCursorDOM(oldCursor, cursorAddr);
+}
+
+// nextWord ports tn5250_dbuffer_nextword (dbuffer.c:999): step right
+// (wrapping) until a blank has been passed and a non-blank is reached.
+// Gives up after one lap minus one, as the C's while (--maxiter) does.
+function nextWord() {
+    if (!cursorKeyAllowed()) return;
+    const size = rows * cols;
+    const oldCursor = cursorAddr;
+    let pos = cursorAddr, foundBlank = false;
+    for (let n = size - 1; n > 0; n--) {
+        pos = (pos + 1) % size;
+        if (isBlankAddr(pos)) foundBlank = true;
+        if (foundBlank && !isBlankAddr(pos)) break;
+    }
+    cursorAddr = pos;
+    moveCursorDOM(oldCursor, cursorAddr);
+}
+
+// prevWord ports tn5250_dbuffer_prevword (dbuffer.c:956), a 3-state scan
+// stepping left: state 0 waits for a blank, state 1 for a non-blank (the
+// end of the previous word), state 2 for the blank before that word — then
+// the cursor steps right one cell onto the word's first character.
+function prevWord() {
+    if (!cursorKeyAllowed()) return;
+    moveCursorBackScan(false);
+}
+
+// prevField ports tn5250_display_kf_prevfld (display.c:2283): the same scan
+// as prevWord, but it also stops at the first data cell of any field.
+function prevField() {
+    if (!cursorKeyAllowed()) return;
+    moveCursorBackScan(true);
+}
+
+// moveCursorBackScan is the shared prevword/prevfld state machine.
+// stopAtField adds prevfld's "at the start of a field, exit" check, which
+// the C performs right after each step left, before the state test.
+function moveCursorBackScan(stopAtField) {
+    const size = rows * cols;
+    const oldCursor = cursorAddr;
+    let pos = cursorAddr, state = 0;
+    for (let n = size - 1; n > 0; n--) {
+        pos = (pos - 1 + size) % size;
+        if (stopAtField && isFieldStartAddr(pos)) break;
+        const blank = isBlankAddr(pos);
+        if (state === 0) {
+            if (blank) state = 1;
+        } else if (state === 1) {
+            if (!blank) state = 2;
+        } else if (blank) {
+            pos = (pos + 1) % size; // step back onto the word's first cell
+            break;
+        }
+    }
+    cursorAddr = pos;
+    moveCursorDOM(oldCursor, cursorAddr);
+}
+
+// nextField ports tn5250_display_kf_nextfld (display.c:2347): the nextword
+// scan, plus it stops at the first data cell of any field (even a blank
+// one). The blank/non-blank test runs before the field-start test, as in C.
+function nextField() {
+    if (!cursorKeyAllowed()) return;
+    const size = rows * cols;
+    const oldCursor = cursorAddr;
+    let pos = cursorAddr, foundBlank = false;
+    for (let n = size - 1; n > 0; n--) {
+        pos = (pos + 1) % size;
+        if (isBlankAddr(pos)) foundBlank = true;
+        if (foundBlank && !isBlankAddr(pos)) break;
+        if (isFieldStartAddr(pos)) break;
+    }
+    cursorAddr = pos;
+    moveCursorDOM(oldCursor, cursorAddr);
+}
+
 // ── Fast single-cell DOM updates ────────────────────────────────────
 // Used by input functions to avoid full renderScreen() on every keystroke.
 
@@ -1004,10 +1144,12 @@ function prevFieldLastCell() {
     return best;
 }
 
-// backspace matches tn5250's default kf_backspace (display.c:1970-1997): it is
-// NON-destructive — it only repositions the cursor one position left. At the
-// first data cell of a field it hops to the LAST data cell of the previous
-// non-bypass field. (Destructive erase is the separate Delete key.)
+// backspace is DESTRUCTIVE (PC-keyboard style): within a field it moves the
+// cursor one position left and deletes that character, shifting the rest of
+// the field left and NUL-filling the last cell (same as Delete at the new
+// position). At the first data cell of a field it only hops to the LAST data
+// cell of the previous non-bypass field without erasing anything, so a stray
+// Backspace never silently eats data in a different field.
 function backspace() {
     if (kbdLocked) return;
     // FER: non-destructive Backspace releases the inhibit WITHOUT moving
@@ -1030,6 +1172,9 @@ function backspace() {
     const prev = (cursorAddr - 1 + size) % size;
     if (isProtectedAddr(prev)) return; // don't cross into a protected cell
     cursorAddr = prev;
+    // Erase the character now under the cursor, shifting the remainder of
+    // the field left (marks the field modified, like Delete).
+    deleteCharShiftLeft();
     moveCursorDOM(oldCursor, cursorAddr);
 }
 
@@ -1596,6 +1741,21 @@ termEl.addEventListener("keydown", function(e) {
             break;
         case "Dup":
             dupField();       // instant LOCAL operation — no round-trip
+            break;
+        case "End":
+            endKey();
+            break;
+        case "NextWord":
+            nextWord();
+            break;
+        case "PrevWord":
+            prevWord();
+            break;
+        case "NextField":
+            nextField();
+            break;
+        case "PrevField":
+            prevField();
             break;
         }
         return;
