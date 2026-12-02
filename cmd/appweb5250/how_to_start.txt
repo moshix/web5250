@@ -35,6 +35,17 @@ macOS
     xattr -d com.apple.quarantine appweb5250-<version>-darwin-arm64
     chmod +x appweb5250-<version>-darwin-arm64
 
+macOS standalone app (own window, no browser)
+  appweb5250-<version>-macos-webkit.tar.gz holds Web5250.app for Apple
+  silicon and Intel:
+    tar xzf appweb5250-<version>-macos-webkit.tar.gz
+    xattr -dr com.apple.quarantine Web5250.app
+    open Web5250.app
+  The "+" next to Host/Port (shown while connected) opens another session
+  to the same host in a new window. Cmd+Q or Ctrl+Q quits; Cmd+W closes a
+  window. Options go after --args:
+    open Web5250.app --args -host pub400.com -port 23
+
 Linux
   chmod +x appweb5250-<version>-linux-amd64
   ./appweb5250-<version>-linux-amd64

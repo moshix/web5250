@@ -78,6 +78,14 @@ body {
     background: #ff5555;
 }
 
+/* "+" next to host/port: opens a second session to the same host. Shown
+   only while connected (terminal.js setConnected/setDisconnected). */
+#toolbar #btn-clone {
+    padding: 2px 8px;
+    font-size: 14px;
+    line-height: 1;
+}
+
 #toolbar #btn-settings {
     background: #3a6a9e;
     color: #e0e8f0;

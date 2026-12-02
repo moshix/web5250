@@ -2034,6 +2034,10 @@ function doConnect() {
     const model = document.getElementById("model-select").value;
     const codepage = document.getElementById("codepage-select").value;
 
+    // Remember what this session connects to, so "+" clones exactly this
+    // target even if the toolbar inputs are edited afterwards.
+    sessionTarget = { host: host, port: port, model: model, codepage: codepage };
+
     // Save connection preferences
     localStorage.setItem("web5250-host", host);
     localStorage.setItem("web5250-port", port);
@@ -2288,6 +2292,7 @@ function setConnected() {
     document.getElementById("status-conn").textContent = "Connected";
     document.getElementById("status-conn").className = "status-connected";
     oiaDisconnected(false);
+    document.getElementById("btn-clone").style.display = "";
     updateUptime();
     uptimeInterval = setInterval(updateUptime, 60000);
     termEl.focus();
@@ -2322,6 +2327,7 @@ function setDisconnected() {
     document.getElementById("status-conn").textContent = "Disconnected";
     document.getElementById("status-conn").className = "status-disconnected";
     oiaDisconnected(true);
+    document.getElementById("btn-clone").style.display = "none";
 
     // Reset all local state to prevent stale data on reconnect
     fieldMDT = {};
@@ -2359,6 +2365,34 @@ function setDisconnected() {
             }, 3000);
         }
     }
+}
+
+// ── "+" : open a second, identical session in a new tab ─────────────
+
+// Target of the current/last connect attempt: {host, port, model, codepage}.
+let sessionTarget = null;
+
+// cloneSessionURL returns the URL of a new tab that connects to the same
+// target as this one. It starts from the current page URL so the path
+// (/web5250 or the app's landing page) and any other query parameters are
+// kept; host/port/model/codepage are overwritten and autoconnect=1 tells
+// the new tab to press Connect by itself (see the start-up code below).
+// Same origin, so the app's session cookie is sent by the new tab too.
+function cloneSessionURL(href, target) {
+    const u = new URL(href);
+    u.searchParams.set("host", target.host);
+    u.searchParams.set("port", target.port);
+    u.searchParams.set("model", target.model);
+    u.searchParams.set("codepage", target.codepage);
+    u.searchParams.set("autoconnect", "1");
+    u.hash = "";
+    return u.toString();
+}
+
+function openCloneSession() {
+    // The button is only visible while connected; guard anyway.
+    if (!connected || !sessionTarget) return;
+    window.open(cloneSessionURL(location.href, sessionTarget), "_blank", "noopener");
 }
 
 function lockHostPort(host, port) {
@@ -2780,7 +2814,29 @@ if (typeof ResizeObserver !== "undefined") {
 }
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleRefit);
 
+// "+" button: keep focus on the terminal, open the clone on click.
+{
+    const b = document.getElementById("btn-clone");
+    b.addEventListener("mousedown", function(e) { e.preventDefault(); });
+    b.addEventListener("click", openCloneSession);
+}
+
 // Auto-connect in locked mode after grid is ready
 if (typeof WEB5250_LOCKED_HOST !== "undefined" && typeof WEB5250_LOCKED_PORT !== "undefined") {
+    setTimeout(function() { doConnect(); }, 100);
+} else if (params.get("autoconnect") === "1") {
+    // Tab opened by "+": the clone's model must win over the server-injected
+    // WEB5250_MODEL applied above, or a 27x132 session would clone as 24x80.
+    const m = params.get("model");
+    if (m === "3179-2" || m === "3477-FC") {
+        document.getElementById("model-select").value = m;
+    }
+    // Drop autoconnect from the address bar so a later reload of this tab
+    // behaves like a normal page load instead of connecting again.
+    try {
+        const u = new URL(location.href);
+        u.searchParams.delete("autoconnect");
+        history.replaceState(null, "", u.toString());
+    } catch (e) {}
     setTimeout(function() { doConnect(); }, 100);
 }
