@@ -15,6 +15,7 @@ import (
 // silently ship an older bridge or UI than the standalone server.
 var sharedFiles = []string{
 	"bridge.go",
+	"version.go",
 	"static/web5250/index.html",
 	"static/web5250/terminal.js",
 	"static/web5250/style.css",

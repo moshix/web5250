@@ -57,6 +57,11 @@
     <span id="status-cursor" class="status-cursor">Row: 0  Col: 0</span>
     <span id="status-mode" class="status-mode">OVR</span>
     <span id="status-msg" class="status-msg"></span>
+    <span id="zoom-ctl" class="zoom-ctl">
+        <button id="zoom-out" title="Zoom out">&minus;</button>
+        <button id="zoom-level" title="Reset zoom (fit to window)">100%</button>
+        <button id="zoom-in" title="Zoom in">+</button>
+    </span>
     <span id="status-version" class="status-version"></span>
     <span id="info-btn" class="info-btn" title="Info">ⓘ</span>
 </div>
@@ -92,16 +97,6 @@
                             <option value="'Source Code Pro', monospace">Source Code Pro</option>
                             <option value="'JetBrains Mono', monospace">JetBrains Mono</option>
                             <option value="monospace">System Mono</option>
-                        </select>
-                        <label>Size:</label>
-                        <select id="fontsize-select" onchange="applyFont()">
-                            <option value="10">10px</option>
-                            <option value="12">12px</option>
-                            <option value="14" selected>14px</option>
-                            <option value="16">16px</option>
-                            <option value="18">18px</option>
-                            <option value="20">20px</option>
-                            <option value="24">24px</option>
                         </select>
                     </div>
                     <div class="settings-row">

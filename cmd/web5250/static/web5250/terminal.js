@@ -251,6 +251,8 @@ function buildGrid() {
         }
         termEl.appendChild(rowDiv);
     }
+    // A new rows×cols needs a new font size to fill the canvas.
+    refitTerminal();
 }
 
 // renderedCells holds a snapshot of what is currently displayed in the DOM.
@@ -2150,7 +2152,12 @@ function doConnect() {
                 renderedCells = null; // force full repaint on next render
             }
 
+            // The input field layout before this frame, to tell a background
+            // repaint (same fields) from a new screen (see the cursor below).
+            const prevFieldSig = fields.map(f => f.addr + ":" + f.len).join(",");
             fields = msg.fields || [];
+            const fieldsChanged =
+                prevFieldSig !== fields.map(f => f.addr + ":" + f.len).join(",");
 
             // Enhanced (GUI) overlays. These arrive on every frame while a
             // construct is live and are omitted once it is gone, so replacing
@@ -2163,12 +2170,26 @@ function doConnect() {
             // authoritative about the cursor. At the end of each Write-To-
             // Display, tn5250 homes the cursor to the IC target (if an IC order
             // was sent) or to the first non-bypass field, and the emulator draws
-            // it there. Unlike 3270 there are no background refreshes to guard
-            // against — the engine emits a frame only when the host sends data —
-            // so always honor the host cursor position.
+            // it there. The engine emits a frame only when the host sends data,
+            // so the host cursor position is honoured.
+            //
+            // Exception: a background repaint while the operator is typing.
+            // Typing happens here in the browser, so the engine's cursor stays
+            // where the host last put it (lib5250 restores it after a WTD that
+            // has no IC and does not unlock the keyboard). A host that updates
+            // output fields in place (5250 NoClear/NoResponse, e.g. a chat or a
+            // log that refreshes itself) thus reports that same old position
+            // on every update, and honouring it would yank the cursor back to
+            // the start of the field being typed in. So the host cursor is
+            // only taken when it really moved: a different position than the
+            // host last reported, a changed input field layout (a new
+            // screen), or the first frame after an AID (lastHostCursor -1).
             if (msg.cursorSet) {
-                cursorAddr = msg.cursor.row * cols + msg.cursor.col;
-                lastHostCursor = cursorAddr;
+                const hostAddr = msg.cursor.row * cols + msg.cursor.col;
+                if (hostAddr !== lastHostCursor || fieldsChanged) {
+                    cursorAddr = hostAddr;
+                }
+                lastHostCursor = hostAddr;
             }
 
             // Host Insert-Cursor (Home) target for the Home key, 0-based (the Go
@@ -2495,12 +2516,108 @@ document.addEventListener("keydown", function(e) {
 
 function applyFont() {
     const fontFamily = document.getElementById("font-select").value;
-    const fontSize = document.getElementById("fontsize-select").value;
     termEl.style.fontFamily = fontFamily;
-    termEl.style.fontSize = fontSize + "px";
     localStorage.setItem("web5250-font", fontFamily);
-    localStorage.setItem("web5250-fontsize", fontSize);
+    // A new family has different glyph metrics: re-fit to the canvas.
+    refitTerminal();
 }
+
+// ── Auto-fit and zoom ───────────────────────────────────────────────
+// The terminal's font size is not a user setting: it is computed so the whole
+// rows×cols grid (plus its borders, padding and the OIA line) fills
+// #terminal-container as far as the tighter of width/height allows. The zoom
+// factor then scales that fitted size: 100% = fit, above 100% the container
+// scrolls, below 100% the terminal is smaller than the canvas.
+
+const ZOOM_MIN = 0.5, ZOOM_MAX = 3, ZOOM_STEP = 0.1;
+const FONT_MIN_PX = 4;
+let zoomFactor = 1;
+let termFontPx = 14; // font size currently applied to #terminal (CSS default)
+
+// fitFontSize returns the largest font size (px, unrounded) at which a
+// rows×cols grid fits in availW×availH. Cell size scales linearly with the
+// font size, so it is expressed per px of font: cellWPerPx (1ch / font px)
+// and cellHPerPx (row height / font px). chromeW/chromeH are the fixed pixels
+// around the grid (borders, padding, OIA) that do not scale with the font.
+function fitFontSize(availW, availH, chromeW, chromeH, nRows, nCols,
+                     cellWPerPx, cellHPerPx) {
+    if (nRows <= 0 || nCols <= 0 || cellWPerPx <= 0 || cellHPerPx <= 0) return 0;
+    const byW = (availW - chromeW) / (nCols * cellWPerPx);
+    const byH = (availH - chromeH) / (nRows * cellHPerPx);
+    return Math.min(byW, byH);
+}
+
+// zoomedFontSize applies the zoom factor to a fitted size, rounds down to a
+// quarter pixel (so 100% never overflows by a sub-pixel and shows scroll
+// bars) and enforces a readable minimum.
+function zoomedFontSize(fitPx, zoom) {
+    return Math.max(FONT_MIN_PX, Math.floor(fitPx * zoom * 4) / 4);
+}
+
+// clampZoom keeps the zoom inside [ZOOM_MIN, ZOOM_MAX] and snaps it to whole
+// percent, so repeated ±10% steps do not accumulate float error (1.1+0.1…).
+function clampZoom(z) {
+    if (!(z > 0)) return 1;
+    return Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) * 100) / 100;
+}
+
+// refitTerminal measures the current grid and chrome, then sets the font size
+// that fits the canvas times the zoom factor. Safe to call any time; it does
+// nothing until the grid exists and the container has a size.
+function refitTerminal() {
+    const container = document.getElementById("terminal-container");
+    const wrap = document.getElementById("terminal-wrap");
+    const rowEls = termEl.children;
+    if (!container || !wrap || !rowEls || rowEls.length < 2) return;
+    const firstRow = rowEls[0];
+    const c0 = firstRow.firstElementChild, cN = firstRow.lastElementChild;
+    if (!c0 || !cN) return;
+
+    // Current cell geometry, measured from the real layout (fractional px).
+    const r0 = c0.getBoundingClientRect();
+    const gridW = cN.getBoundingClientRect().right - r0.left;
+    const cellH = rowEls[1].getBoundingClientRect().top - firstRow.getBoundingClientRect().top;
+    if (!(gridW > 0) || !(cellH > 0)) return; // hidden / not laid out yet
+    const nCols = firstRow.children.length, nRows = rowEls.length;
+
+    // Chrome = everything in the wrap that is not grid cells.
+    const wrapRect = wrap.getBoundingClientRect();
+    const chromeW = wrapRect.width - gridW;
+    const chromeH = wrapRect.height - nRows * cellH;
+
+    // Available space: the container's box minus its padding. offsetWidth/
+    // offsetHeight include any scroll bar, so showing one (zoom > 100%) does
+    // not shrink the fit and re-trigger a resize. 1px slack absorbs rounding.
+    const cs = window.getComputedStyle(container);
+    const availW = container.offsetWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 1;
+    const availH = container.offsetHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 1;
+    if (!(availW > 0) || !(availH > 0)) return;
+
+    const fit = fitFontSize(availW, availH, chromeW, chromeH, nRows, nCols,
+                            gridW / nCols / termFontPx, cellH / termFontPx);
+    const px = zoomedFontSize(fit, zoomFactor);
+    if (Math.abs(px - termFontPx) >= 0.01) {
+        termFontPx = px;
+        termEl.style.fontSize = px + "px";
+        renderGuiOverlay(); // overlay cells are positioned in measured pixels
+    }
+    updateZoomLabel();
+}
+
+function updateZoomLabel() {
+    const el = document.getElementById("zoom-level");
+    if (el) el.textContent = Math.round(zoomFactor * 100) + "%";
+}
+
+function setZoom(z) {
+    zoomFactor = clampZoom(z);
+    try { localStorage.setItem("web5250-zoom", String(zoomFactor)); } catch (e) {}
+    refitTerminal();
+}
+
+function zoomIn()    { setZoom(zoomFactor + ZOOM_STEP); }
+function zoomOut()   { setZoom(zoomFactor - ZOOM_STEP); }
+function zoomReset() { setZoom(1); }
 
 // ── Initialization ──────────────────────────────────────────────────
 
@@ -2581,7 +2698,6 @@ const savedPort = localStorage.getItem("web5250-port");
 const savedModel = localStorage.getItem("web5250-model");
 const savedCodepage = localStorage.getItem("web5250-codepage");
 const savedFont = localStorage.getItem("web5250-font");
-const savedFontSize = localStorage.getItem("web5250-fontsize");
 if (savedHost) document.getElementById("host-input").value = savedHost;
 if (savedPort) document.getElementById("port-input").value = savedPort;
 if (savedModel) document.getElementById("model-select").value = savedModel;
@@ -2601,7 +2717,7 @@ if (savedCustomCols) document.getElementById("custom-cols").value = savedCustomC
 document.getElementById("model-select").addEventListener("change", syncCustomSizeVisibility);
 syncCustomSizeVisibility();
 if (savedFont) document.getElementById("font-select").value = savedFont;
-if (savedFontSize) document.getElementById("fontsize-select").value = savedFontSize;
+try { zoomFactor = clampZoom(parseFloat(localStorage.getItem("web5250-zoom")) || 1); } catch (e) {}
 applyFont(); // apply saved font immediately
 
 // URL params override saved preferences (e.g., ?port=2300&host=mainframe)
@@ -2639,6 +2755,30 @@ if (typeof WEB5250_LOCKED_HOST !== "undefined" && typeof WEB5250_LOCKED_PORT !==
 
 buildGrid();
 populateHostDatalist();
+
+// Zoom controls in the status bar. mousedown is cancelled so a click does
+// not take keyboard focus away from the terminal.
+for (const [id, fn] of [["zoom-out", zoomOut], ["zoom-level", zoomReset], ["zoom-in", zoomIn]]) {
+    const b = document.getElementById(id);
+    b.addEventListener("mousedown", function(e) { e.preventDefault(); });
+    b.addEventListener("click", fn);
+}
+
+// Re-fit whenever the canvas changes size (window resize, toolbar wrapping)
+// and once web fonts have loaded, since their metrics differ from fallbacks.
+// Coalesced into one animation frame per burst of resize notifications.
+let refitPending = false;
+function scheduleRefit() {
+    if (refitPending) return;
+    refitPending = true;
+    requestAnimationFrame(function() { refitPending = false; refitTerminal(); });
+}
+if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(scheduleRefit).observe(document.getElementById("terminal-container"));
+} else {
+    window.addEventListener("resize", scheduleRefit);
+}
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(scheduleRefit);
 
 // Auto-connect in locked mode after grid is ready
 if (typeof WEB5250_LOCKED_HOST !== "undefined" && typeof WEB5250_LOCKED_PORT !== "undefined") {

@@ -99,7 +99,10 @@ body {
 #terminal-container {
     flex: 1;
     display: flex;
-    justify-content: center;
+    /* Centered via the child's auto margins, not justify-content: when the
+       terminal is zoomed past the canvas, margins collapse to 0 so the left
+       edge stays reachable by scrolling (justify-content would clip it). */
+    justify-content: flex-start;
     align-items: flex-start;
     padding: 8px;
     overflow: auto;
@@ -109,6 +112,7 @@ body {
 #terminal-wrap {
     display: flex;
     flex-direction: column;
+    margin: 0 auto;
     /* Positioning context for the GUI overlay layer (windows / selection fields
        / scroll bars), which is absolutely positioned over #terminal. */
     position: relative;
@@ -347,6 +351,30 @@ body {
 #statusbar .status-msg {
     color: #aaa;
     flex: 1;
+}
+
+#statusbar .zoom-ctl {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+#statusbar .zoom-ctl button {
+    background: #333;
+    color: #ccc;
+    border: 1px solid #555;
+    border-radius: 3px;
+    font-family: inherit;
+    font-size: 11px;
+    line-height: 1;
+    padding: 2px 6px;
+    cursor: pointer;
+}
+#statusbar .zoom-ctl button:hover {
+    background: #444;
+    color: #fff;
+}
+#statusbar #zoom-level {
+    min-width: 5ch; /* "100%" / "300%" without the bar shifting */
 }
 
 #statusbar .status-version {

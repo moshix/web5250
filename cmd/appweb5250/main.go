@@ -47,8 +47,6 @@ import (
 //go:embed static
 var staticFiles embed.FS
 
-// web5250Version is set at build time via -ldflags "-X main.web5250Version=..."
-var web5250Version = "dev"
 
 // defaultListen is FIXED rather than 127.0.0.1:0 on purpose: the terminal
 // page keeps its connection history and preferences in browser

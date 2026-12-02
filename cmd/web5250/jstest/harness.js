@@ -18,7 +18,8 @@ function stub() {
     });
 }
 
-function load(fns) {
+// extra overrides globals of the vm context (e.g. a WebSocket stand-in).
+function load(fns, extra = {}) {
     const src = fs.readFileSync(
         path.join(__dirname, "..", "static", "web5250", "terminal.js"), "utf8");
     const ctx = vm.createContext({
@@ -27,6 +28,7 @@ function load(fns) {
         requestAnimationFrame: () => 0, setTimeout: () => 0,
         clearTimeout: () => {}, setInterval: () => 0, console,
         URLSearchParams: function () { return {get: () => null}; },
+        ...extra,
     });
     vm.runInContext(src + `
         globalThis.__t = {
@@ -35,6 +37,7 @@ function load(fns) {
                 kbdInhibit = false; fieldMDT = {};
                 cells = Array.from({length: r * c}, () => ({c: ""})); },
             cells: () => cells, cursor: () => cursorAddr,
+            setCursor: a => { cursorAddr = a; },
             mdt: () => fieldMDT, inhibited: () => kbdInhibit,
             setFER: v => { ferActive = v; },
             ${fns.map(n => `${n}: ${n}`).join(", ")}
