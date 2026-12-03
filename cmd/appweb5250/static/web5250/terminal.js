@@ -290,6 +290,38 @@ function selectedAddrRange() {
     return start < 0 ? null : { start, end };
 }
 
+// hasTermSelection reports whether a non-empty native selection touches the
+// terminal grid.
+function hasTermSelection() {
+    const sel = window.getSelection();
+    return !!(sel && sel.rangeCount > 0 && !sel.isCollapsed &&
+        (termEl.contains(sel.anchorNode) || termEl.contains(sel.focusNode)));
+}
+
+// hadTermSelection remembers whether the terminal held a selection at the last
+// check, so a selection that disappears by any route (our code or the browser
+// itself) is followed by exactly one full repaint.
+let hadTermSelection = false;
+
+// repaintAfterSelection rewrites every cell. Cells inside a selection are frozen
+// by renderScreen, and WebKit can leave its blue highlight painted on spans even
+// after the Selection API reports nothing selected; replacing every span's text
+// node and class makes the browser repaint them clean.
+function repaintAfterSelection() {
+    hadTermSelection = false;
+    renderedCells = null;
+    renderScreen();
+}
+
+// clearTerminalSelection drops a selection inside the terminal and repaints.
+// Returns true if there was one to clear.
+function clearTerminalSelection() {
+    if (!hasTermSelection()) return false;
+    window.getSelection().removeAllRanges();
+    repaintAfterSelection();
+    return true;
+}
+
 function renderScreen() {
     const spans = getSpans();
     const size = rows * cols;
@@ -1678,14 +1710,11 @@ termEl.addEventListener("keydown", function(e) {
     // Skip while a Meta/Ctrl modifier is held — including the bare modifier
     // keydown that arrives just before Cmd/Ctrl+C — so keyboard copy keeps its
     // selection intact for the copy handler.
-    if (!e.metaKey && !e.ctrlKey) {
-        const sel = window.getSelection();
-        if (sel && sel.rangeCount > 0 && !sel.isCollapsed &&
-            (termEl.contains(sel.anchorNode) || termEl.contains(sel.focusNode))) {
-            sel.removeAllRanges();
-            renderedCells = null;
-            renderScreen();
-        }
+    // Escape behaves like in any modern app: the first press only dismisses
+    // the selection; Reset (the 5250 meaning of Escape) needs a second press.
+    if (!e.metaKey && !e.ctrlKey && clearTerminalSelection() && e.key === "Escape") {
+        e.preventDefault();
+        return;
     }
 
     // Prevent browser defaults for function keys, modifiers, etc. Test the
@@ -1896,19 +1925,25 @@ termEl.addEventListener("paste", function(e) {
     }
 });
 
-// Left mouse button clears any active selection and forces one clean full
-// repaint — this both wipes stray ghost-highlight paint and lets the cells that
-// were held frozen (see renderScreen) catch up to the live screen. Only acts
-// when a real selection exists so ordinary clicks don't trigger a full repaint.
-termEl.addEventListener("mousedown", function (e) {
+// A left click anywhere in the page clears the terminal selection and forces
+// one clean full repaint — this wipes stray ghost-highlight paint and lets the
+// cells held frozen (see renderScreen) catch up to the live screen. It listens
+// on document in the capture phase so it runs even for clicks outside the grid
+// and for buttons (zoom, clone) whose own mousedown calls preventDefault, which
+// would otherwise stop the browser from dropping the selection itself.
+document.addEventListener("mousedown", function (e) {
     if (e.button !== 0) return; // left button only
     if (e.shiftKey) return;     // shift+click extends the selection — don't clear it
-    const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
-        sel.removeAllRanges();
-        renderedCells = null;
-        renderScreen();
-    }
+    clearTerminalSelection();
+}, true);
+
+// Catch selections the browser drops on its own (e.g. a click elsewhere, or a
+// host repaint replacing the selected text nodes): when the terminal had a
+// selection and no longer does, repaint so no highlight ghost is left behind.
+document.addEventListener("selectionchange", function () {
+    const now = hasTermSelection();
+    if (hadTermSelection && !now) repaintAfterSelection();
+    hadTermSelection = now;
 });
 
 // Focus terminal on click
@@ -2162,6 +2197,11 @@ function doConnect() {
             fields = msg.fields || [];
             const fieldsChanged =
                 prevFieldSig !== fields.map(f => f.addr + ":" + f.len).join(",");
+
+            // A new screen (full frame with a different field layout) means the
+            // selected text is gone, so the selection goes too. Background
+            // repaints of the same screen keep it so a copy isn't interrupted.
+            if (msg.type === "screen" && fieldsChanged) clearTerminalSelection();
 
             // Enhanced (GUI) overlays. These arrive on every frame while a
             // construct is live and are omitted once it is gone, so replacing
